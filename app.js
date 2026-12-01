@@ -4,7 +4,7 @@
 
 const URL_SCRIPT_EN_LIGNE = 'https://script.google.com/macros/s/AKfycbybsXd8nv24k-rohiZOizzf_j0zEb86qSAMxydDpVmtWMDWxfXQcrpDfMXhHeLCFEiQFQ/exec'; // adresse /exec du script Google (voir README)
 const URL_SCRIPT = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? location.origin + '/exec' : URL_SCRIPT_EN_LIGNE;
-const K_CONFIG = 'fs-config', K_ETAT = 'fs-etat', K_ACCES = 'fs-acces';
+const K_CONFIG = 'fs-config', K_ETAT = 'fs-etat', K_ACCES = 'fs-acces', K_ADMIN = 'fs-acces-admin';
 const NIV = [[0.1, 'presque vide'], [0.25, '1/4'], [0.5, '1/2'], [0.75, '3/4']];
 
 // ---------- stockage du téléphone
@@ -13,13 +13,21 @@ const lire = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); re
 const ecrire = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); stockageOK = true; } catch (e) { stockageOK = false; } };
 
 // ---------- accès : le lien (QR code) porte la clé de la buvette, de la préparation ou d'Aurélien
+// La clé d'Aurélien est gardée à part : scanner le QR d'une buvette avec son téléphone ne la remplace pas,
+// et l'appli rouverte sans lien revient sur sa vue.
 function lireAcces() {
   const u = new URL(location.href), k = u.searchParams.get('k');
-  if (k) { const a = { k, r: u.searchParams.get('r') || 'buvette', b: u.searchParams.get('b') || null }; ecrire(K_ACCES, a); return a; }
-  return lire(K_ACCES, null);
+  if (k) {
+    const a = { k, r: u.searchParams.get('r') || 'buvette', b: u.searchParams.get('b') || null };
+    ecrire(K_ACCES, a); if (a.r === 'admin') ecrire(K_ADMIN, a);
+    return a;
+  }
+  return lire(K_ADMIN, null) || lire(K_ACCES, null);
 }
 const ACCES = lireAcces();
-let CFG = lire(K_CONFIG, null);
+const ADMIN = lire(K_ADMIN, null);
+const K_CFG = ACCES && ACCES.r === 'admin' ? K_CONFIG + '-admin' : K_CONFIG; // la vue d'Aurélien garde sa propre copie
+let CFG = lire(K_CFG, null);
 if (CFG && (!ACCES || CFG.k !== ACCES.k)) CFG = null;
 const ET = Object.assign({ prenom: '', file: [], mes: [], brouillons: {}, mepBr: {} }, lire(K_ETAT, {}));
 const V = { screen: 'accueil', aj: null, tab: 'suivi', detB: null, mepB: null, err: null, conf: {}, focus: null, waText: null, horsLigne: false, erreurLien: null, aRendre: false, reglage: null };
@@ -183,7 +191,7 @@ async function rafraichir() {
   rafEnCours = true;
   try {
     const r = await appel({ a: 'config', k: ACCES.k });
-    if (r && r.ok) { r.k = ACCES.k; r.recuLe = Date.now(); CFG = r; ecrire(K_CONFIG, CFG); V.horsLigne = false; V.erreurLien = null; synchroBrouillons(); }
+    if (r && r.ok) { r.k = ACCES.k; r.recuLe = Date.now(); CFG = r; ecrire(K_CFG, CFG); V.horsLigne = false; V.erreurLien = null; synchroBrouillons(); }
     else if (r && r.code === 'lien') V.erreurLien = r.erreur;
   } catch (e) { V.horsLigne = true; }
   rafEnCours = false;
@@ -214,6 +222,8 @@ function svgC(t, v) {
   if (t === 'bag') { const h = Math.round(28 * v); return `<svg viewBox="0 0 30 40" aria-hidden="true"><rect class="lq" x="5.5" y="${36.5 - h}" width="19" height="${h}"/><rect class="ol" x="4" y="7" width="22" height="31" rx="3"/><rect class="ol" x="12" y="2" width="6" height="5"/></svg>`; }
   const h = Math.round(31 * v); return `<svg viewBox="0 0 30 40" aria-hidden="true"><rect class="lq" x="5" y="${36 - h}" width="20" height="${h}"/><rect class="ol" x="3" y="3" width="24" height="35" rx="6"/><path class="ol" d="M3 12h24M3 29h24"/></svg>`;
 }
+// sur le téléphone d'Aurélien, une buvette ouverte par son QR garde un chemin de retour vers sa vue
+const retourAdmin = () => ADMIN && ACCES && ACCES.r !== 'admin' ? `<button class="btn sm" data-a="vueadmin">‹ Revenir à ta vue Aurélien</button>` : '';
 function vide(titre, texte, bouton) { return `<main class="wrap main"><div class="vide"><h1 class="h1">${esc(titre)}</h1><p class="muted">${esc(texte)}</p>${bouton || ''}</div></main>`; }
 
 // ---------- écrans intérimaire
@@ -306,7 +316,7 @@ function buvetteView() {
     case 'confirm': body = scrConfirm(b); break;
     default: body = scrAccueil(b);
   }
-  return band(buvette(b).nom, sousTitre()) + `<main class="wrap main">${body}</main>`;
+  return band(buvette(b).nom, sousTitre()) + `<main class="wrap main">${retourAdmin()}${body}</main>`;
 }
 
 // ---------- mise en place (Aurélien et préparation des palettes)
@@ -326,7 +336,7 @@ function scrMep() {
   return h;
 }
 function prepaView() {
-  return band('Préparation des palettes', sousTitre()) + `<main class="wrap main"><p class="muted">Ce lien sert seulement à noter la mise en place des buvettes.</p>${scrMep()}</main>`;
+  return band('Préparation des palettes', sousTitre()) + `<main class="wrap main">${retourAdmin()}<p class="muted">Ce lien sert seulement à noter la mise en place des buvettes.</p>${scrMep()}</main>`;
 }
 
 // ---------- vue d'Aurélien
@@ -483,6 +493,7 @@ function act(a, d) {
     case 'loges': V.reglage.loges = Math.max(0, (V.reglage.loges || 0) + (+d.d)); render(); break;
     case 'rgsave': nouvelleSaisie('reglage', '', { match: V.reglage.match, loges: V.reglage.loges }); toast('Réglages envoyés'); V.tab = 'suivi'; render(); top(); break;
     case 'refresh': rafraichir(); envoyer(); toast('Actualisation…'); break;
+    case 'vueadmin': ecrire(K_ACCES, ADMIN); location.href = location.pathname; break;
   }
 }
 document.addEventListener('click', e => { const t = e.target.closest('[data-a]'); if (!t) return; act(t.dataset.a, t.dataset); });
